@@ -160,11 +160,17 @@ static int HashTable_FindBucket(HashTable* table,
       LLIterator_Get(iter, &payload);
       kv = (HTKeyValue_t*) payload;
       if (keyfind == kv->key) {
+        // forgot to include this last time, totally realized I wasn't
+        // supposed to test the solution_bianries/test_suite
+        LLIterator_Free(iter);
         bucket = i;
         return bucket;
       }
       LLIterator_Next(iter);
     }
+    // forgot to include this, I just ctrl+F every LLIterator_Allocate(),
+    // and found that I forgot to free after going to the next bucket, oops!
+    LLIterator_Free(iter);
   }
   // not found despite being designed to be used after find
   // so jsut return an invalid index
@@ -267,12 +273,18 @@ bool HashTable_Find(HashTable *table,
       kv = (HTKeyValue_t*) payload;
       if (key == kv->key) {
         *keyvalue = *kv;
+        // forgot to free here:
+        LLIterator_Free(iter);
         return true;
       }
       // this iterator->node->payload->key != key, so on to the
       // next node in the LL (If it exists)
       LLIterator_Next(iter);
     }
+    // forgot to include this last time, totally realized I wasn't
+    // supposed to test the solution_bianries/test_suite, must
+    // free the iterator for this bucket
+    LLIterator_Free(iter);
   }
   // the key isn't contained in the table so return false
   return false;
