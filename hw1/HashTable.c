@@ -41,6 +41,15 @@ static void HTNoOpFree(HTValue_t freeme) { }
 ///////////////////////////////////////////////////////////////////////////////
 // HashTable implementation.
 
+// I am going to declare the find function here, so I can use it later,
+// HashTable_Find takes in a ptr to a hashtable object, a key that you want
+// to find, and a HTKeyValue_T* ptr that returns the key-value pair
+// if the key is found in the table, returns true upon success, and false
+// if the key isn't found
+bool HashTable_Find(HashTable *table,
+                    HTKey_t key,
+                    HTKeyValue_t *keyvalue);
+
 HTKey_t FNVHash64(unsigned char *buffer, int len) {
   // This code is adapted from code by Landon Curt Noll
   // and Bonelli Nicola:
@@ -118,6 +127,50 @@ int HashTable_NumElements(HashTable *table) {
   return table->num_elements;
 }
 
+// This was integral to the assignment, I defined a helper function
+// that would mimic the function pointer from the LinkedList.c, so I
+// could use the LLIterator_Remove function, it just takes in a void*
+// and frees it, I tried making the param a HTKeyValue_t*, but the compiler
+// doesn't like that so this is my solution
+static void Free_KeyValue(void* keyvalue) {
+  free(keyvalue);
+}
+
+// helper function I defined that returns the bucket number the
+// key is in, ideally you will call this after calling HashTable_Find
+// so you know it exists in there. Regardless, if some kind of remove
+// operation is called in the middle of execution and you are doing parallel
+// computing, then if it can't find the bucket containing the key then it
+// returns INVALID_IDX, I might be overanalyzing but the fact that the table
+// can resize scares me
+static int HashTable_FindBucket(HashTable* table,
+                         HTKey_t keyfind) {
+  Verify333(table != NULL);
+  int bucket = 0;
+  for (int i = 0; i < table->num_buckets; i++) {
+    LinkedList* ll = table->buckets[i];
+    LLIterator* iter = LLIterator_Allocate(ll);
+    HTKeyValue_t* kv;
+    while (LLIterator_IsValid(iter)) {
+      // this pattern of defining a payload is defined in the below methods,
+      // but define a LLPayload_t, pass its address, cast it to a HTKeyValue_t*
+      // compare the kv->key, finally when you find a match, pass it back to the
+      // input ptr, and return the index
+      LLPayload_t payload;
+      LLIterator_Get(iter, &payload);
+      kv = (HTKeyValue_t*) payload;
+      if (keyfind == kv->key) {
+        bucket = i;
+        return bucket;
+      }
+      LLIterator_Next(iter);
+    }
+  }
+  // not found despite being designed to be used after find
+  // so jsut return an invalid index
+  return INVALID_IDX;
+}
+
 bool HashTable_Insert(HashTable *table,
                       HTKeyValue_t newkeyvalue,
                       HTKeyValue_t *oldkeyvalue) {
@@ -137,8 +190,54 @@ bool HashTable_Insert(HashTable *table,
   // and optionally remove a key within a chain, rather than putting
   // all that logic inside here.  You might also find that your helper
   // can be reused in steps 2 and 3.
-
-  return 0;  // you may need to change this return value
+  // malloc a new KeyValue_t ptr because we need it in our HashTable to
+  // persist between stackframes, then assign its value to the newkeyvalue
+  HTKeyValue_t* newkeyvalueptr = malloc(sizeof(HTKeyValue_t));
+  *newkeyvalueptr = newkeyvalue;
+  // the case where the key isn't found in the table
+  if (!HashTable_Find(table, newkeyvalue.key, oldkeyvalue)) {
+    LinkedList_Push(chain, newkeyvalueptr);
+    table->num_elements += 1;
+    return false;
+  } else {
+    // the case where the key is found in the table
+    // I know the hashFunction just mods by size so I don't have to worry
+    // about the buckets being different upon resizing when I am inserting
+    // values with the same key, but this logic did stump me for a while
+    // until I realized I can just use the provided chain as the LL, no
+    // need to reinvent the wheel with my find_bucket function when
+    // keys are guaranteed to be the same
+    // first define a LLIterator for the bucket we're inserting into
+    LLIterator* iter = LLIterator_Allocate(chain);
+    // this pattern is defined below in other methods, but I define a payload
+    // object and then pass its address so its as close as possible to the
+    // original LLIterator_Get method, then cast it to a HTKeyValue_t*
+    // (known as kv), compare kv->key to the provided key for equality,
+    // iterate to next key if isnt this element in the list
+    HTKeyValue_t *kv;
+    LLPayload_t payload;
+    LLIterator_Get(iter, &payload);
+    kv = (HTKeyValue_t*) payload;
+    while (kv->key != newkeyvalue.key) {
+      LLIterator_Next(iter);
+      LLIterator_Get(iter, &payload);
+      kv = (HTKeyValue_t*) payload;
+    }
+    // now we can pass it to the provided input param
+    oldkeyvalue = kv;
+    // then we can remove the original node using our defined helper
+    // function that mimics the PayLoadFreeFunction
+    LLIterator_Remove(iter, &Free_KeyValue);
+    // we can now push it onto the LL
+    LinkedList_Push(chain, newkeyvalueptr);
+    // free the iterator we malloced earlier
+    LLIterator_Free(iter);
+    // DO NOT CHANGE THE NUM_ELEMENTS IN THIS CASE
+    // and return true for success!
+    return true;
+  }
+  // if you end up here, we will return false
+  return false;
 }
 
 bool HashTable_Find(HashTable *table,
@@ -147,8 +246,36 @@ bool HashTable_Find(HashTable *table,
   Verify333(table != NULL);
 
   // STEP 2: implement HashTable_Find.
-
-  return false;  // you may need to change this return value
+  // iterate through the buckets, make a linked list
+  // for each bucket, make an LLIterator for said LL
+  // if the LL isn't null, check if the kv->key
+  // == key,if so, set keyvalue to kv
+  for (int i = 0; i < table->num_buckets; i++) {
+    LinkedList* ll = table->buckets[i];
+    LLIterator* iter = LLIterator_Allocate(ll);
+    // define this for the below patter of extracting from
+    // LLIterator_Get
+    HTKeyValue_t *kv;
+    while (LLIterator_IsValid(iter)) {
+      // define a LLPayload_t variable, pass the address in
+      // because it is supposed to be a pointer, convert it
+      // to a HTKeyValue_t* stored in kv, if kv->key == key,
+      // then we can pass the value through the ptr parameter
+      // and return true
+      LLPayload_t payload;
+      LLIterator_Get(iter, &payload);
+      kv = (HTKeyValue_t*) payload;
+      if (key == kv->key) {
+        *keyvalue = *kv;
+        return true;
+      }
+      // this iterator->node->payload->key != key, so on to the
+      // next node in the LL (If it exists)
+      LLIterator_Next(iter);
+    }
+  }
+  // the key isn't contained in the table so return false
+  return false;
 }
 
 bool HashTable_Remove(HashTable *table,
@@ -157,8 +284,46 @@ bool HashTable_Remove(HashTable *table,
   Verify333(table != NULL);
 
   // STEP 3: implement HashTable_Remove.
-
-  return 0;  // you may need to change this return value
+  // Case where you find the key requested so you replace it
+  // and return true. I rewrote a HashTable_FindBucket method,
+  // which I honestly could've used as the if statement, but I wrote
+  // it assuming that you ran HashTable_Find before and didn't want
+  // to change the logic so I am going to leave my code inefficient
+  if (HashTable_Find(table, key, keyvalue)) {
+    // call FindBucket helper method
+    int bucket = HashTable_FindBucket(table, key);
+    // create a LL for the bucket found earlier
+    LinkedList* chain = table->buckets[bucket];
+    // Allocate an iterator, make sure to free this later
+    LLIterator* iter = LLIterator_Allocate(chain);
+    // alright the below pattern is a little confusing, I explain it below
+    // in HTIterator_Get, but I create a payload object, pass its address so the
+    // compilter thinks its a pointer, convert that into a HTKeyValue_t* object,
+    // Then compare the kv key until it matches the provided key (IT WILL
+    // BE IN THIS BUCKET BECAUSE OF THE EARLIER METHODS), then pass it
+    // back through the return parameter
+    LLPayload_t payload;
+    LLIterator_Get(iter, &payload);
+    HTKeyValue_t *kv = (HTKeyValue_t*) payload;
+    while (kv->key != key) {
+      LLIterator_Next(iter);
+      LLIterator_Get(iter, &payload);
+      kv = (HTKeyValue_t*) payload;
+    }
+    // this allows the data to be passed back through the passed parameter
+    *keyvalue = *kv;
+    // we then remove the object from the LL, I defined a helper function to
+    // mimic the freeing ptr function from LinkedList.c
+    LLIterator_Remove(iter, &Free_KeyValue);
+    // obvioustly have to decrement the num elements if you remove something
+    table->num_elements -= 1;
+    // free the iterator we malloced earlier and return true
+    LLIterator_Free(iter);
+    return true;
+  } else {
+    // key wasn't found in table so return false
+    return false;
+  }
 }
 
 
@@ -210,24 +375,86 @@ bool HTIterator_IsValid(HTIterator *iter) {
   Verify333(iter != NULL);
 
   // STEP 4: implement HTIterator_IsValid.
-
-  return true;  // you may need to change this return value
+  // Check to see if the bucket iterator isn't NULL, because we set it to
+  // NULL in all other methods when it is invalid, if it is invalid then
+  // obviously you should pass false
+  if (iter->bucket_it != NULL) {
+    return true;
+  } else {
+    return false;
+  }
 }
 
 bool HTIterator_Next(HTIterator *iter) {
   Verify333(iter != NULL);
 
   // STEP 5: implement HTIterator_Next.
-
-  return true;  // you may need to change this return value
+  Verify333(iter->bucket_it != NULL);
+  // case where there is more in the list, super easy
+  if (LLIterator_Next(iter->bucket_it)) {
+    return true;
+  }
+  // Below we examine the case where the surrounding buckets might be empty,
+  // but there may be more buckets further down with elements
+  // I decided to free the Iterator here because we are going to the next LL
+  LLIterator_Free(iter->bucket_it);
+  // set the memory to NULL, if we can't find another element below then we pass
+  // the NULL iterator
+  iter->bucket_it = NULL;
+  // incremenet the bucket index
+  iter->bucket_idx++;
+  // The case where there are more buckets because the index < num_buckets
+  while (iter->bucket_idx < iter->ht->num_buckets) {
+    // define a LL for the bucket
+    LinkedList* ll = iter->ht->buckets[iter->bucket_idx];
+    if (LinkedList_NumElements(ll) > 0) {
+      // if there is an element in the LL, allocate a new iter, pass the
+      // responsibility of freeing to the caller and return true because
+      // we found another element
+      iter->bucket_it = LLIterator_Allocate(ll);
+      return true;
+    }
+    // keep iterating through the buckets because this one was empty
+    iter->bucket_idx++;
+  }
+  // if you made it through the rest of the buckets then you should return false
+  return false;
 }
 
 bool HTIterator_Get(HTIterator *iter, HTKeyValue_t *keyvalue) {
   Verify333(iter != NULL);
 
   // STEP 6: implement HTIterator_Get.
-
-  return true;  // you may need to change this return value
+  // check to see if the iterator is NULL first
+  if (iter->bucket_it == NULL) {
+    return false;
+  }
+  // This part of the assignment took me the longest time and caused the most
+  // issues, so I will take my time explaining it. Previously I was passing in
+  // LLIterator_Get(iter->bucket_it, (LLPayload_t*) &keyvalue), while I thought
+  // this would be fine, it turns out after many printf statements that this can
+  // cause the bytes to be reinterpreted differently (I think). This error was
+  // pretty hard to track because the HTIterator_Get() method is embedded within
+  // a lot of other methods, and comes up as the other methods failing, so after
+  // a lot of research I decided I can do the following code below, I refactored
+  // a lot of my above code after finding this out, but using this helped me
+  // pass everything
+  if (LLIterator_IsValid(iter->bucket_it)) {
+    // make just a LLPayload_t var, pass it in as an address, cast it to
+    // HTKeyValue_t* and you have to make a new pointer for this, this was the
+    // most confusing part, because if you just assign keyvalue=(HTKeyValue_T*)
+    // payload, it doesn't make it outside of the scope of the function,
+    // super weird semantics. Then assign *keyvalue = *kv, and then return true
+    LLPayload_t payload;
+    LLIterator_Get(iter->bucket_it, &payload);
+    HTKeyValue_t* kv = (HTKeyValue_t*) payload;
+    *keyvalue = *kv;
+    return true;
+  } else {
+    // obviously if the iterator isn't valid you can't pass anything,
+    // so return false
+    return false;
+  }
 }
 
 bool HTIterator_Remove(HTIterator *iter, HTKeyValue_t *keyvalue) {
