@@ -118,7 +118,7 @@ static void HandleDir(char *dirpath, DIR *d, DocTable **doctable,
       malloc(sizeof(struct entry_st) * entries_capacity);
   Verify333(entries != NULL);
 
-  int i;
+  int i = 0;
   int path_name_len;
   struct dirent *dirent;
   struct stat st;
@@ -131,18 +131,19 @@ static void HandleDir(char *dirpath, DIR *d, DocTable **doctable,
   // Change/add to this loop to use the "readdir()" system call to
   // read the directory entries in the loop ("man 3 readdir").
   // Exit out of the loop when we reach the end of the directory.
-  for (i = 0 ; false; i++) {
+  while ((dirent = readdir(d)) != NULL) {
     // STEP 2.
     // If the directory entry is named "." or "..", ignore it.  Use the C
     // "continue" expression to begin the next iteration of the loop.  What
     // field in the dirent could we use to find out the name of the entry?
     // How do you compare strings in C?
-
-
+    // use strcmp and if the name is "." or ".." then we skip it
+    if (strcmp(dirent->d_name, ".") == 0 || strcmp(dirent->d_name, "..") == 0) {
+      continue;
+    }
     //
     // Record the name and directory status.
     //
-
     // Resize the entries array if it's too small.
     if (i == entries_capacity) {
       entries_capacity *= 2;
@@ -184,7 +185,23 @@ static void HandleDir(char *dirpath, DIR *d, DocTable **doctable,
       // using/ HandleDir() in our second pass.
       //
       // If it is neither, skip the file.
+      if (S_ISREG(st.st_mode)) {
+        // regular file, we will process it later as such
+        entries[i].is_dir = false;
+      } else if (S_ISDIR(st.st_mode)) {
+        // directory which we will process later
+        entries[i].is_dir = true;
+      } else {
+        // it is neither so just terminate and move on
+        continue;
+      }
+    } else {
+      // stat gave us a problem so we should free the path_name
+      perror("Stat didn't like the file/directory: ");
+      free(entries[i].path_name);
+      continue;
     }
+    i++;
   }  // end iteration over directory contents ("first pass").
 
   // Sort the directory's metadata alphabetically.
@@ -219,13 +236,29 @@ static void HandleFile(char *file_path, DocTable **doctable,
   // STEP 4.
   // Invoke ParseIntoWordPositionsTable() to build the word hashtable out
   // of the file.
-
-
-
+  // create a stat struct to get the size, make an int pointer for it for
+  // ReadFileToString, pass that to ParseIntoWordPositionsTable, and designate
+  // tab for that, then verify that tab isn't NULL
+  // make stat struct to get the file_len and see if we opened it safely
+  struct stat st;
+  int result = stat(file_path, &st);
+  if (result != 0) {
+    perror("ERROR OPENING FILE IN HandleFile: ");
+    return;
+  }
+  file_len = st.st_size;
+  char* file_contents = ReadFileToString(file_path, &file_len);
+  Verify333(file_contents != NULL);
+  tab = ParseIntoWordPositionsTable(file_contents);
+  // this way if it is a non-ascii table or some other invalid
+  // table we just return
+  if (tab == NULL) {
+    return;
+  }
   // STEP 5.
   // Invoke DocTable_Add() to register the new file with the doctable.
-
-
+  //pretty starightforward
+  doc_id = DocTable_Add(*doctable, file_path);
 
   // Loop through the newly-built hash table.
   it = HTIterator_Allocate(tab);
@@ -238,14 +271,21 @@ static void HandleFile(char *file_path, DocTable **doctable,
     // Use HTIterator_Remove() to extract the next WordPositions structure out
     // of the hashtable. Then, use MemIndex_AddPostingList() to add the word,
     // document ID, and positions linked list into the inverted index.
-
-
+    // pass the kv from the wptable into the address of kv, assign wp to
+    // its value, then pass the memindex, the word, the doc_id, and the
+    // positions LL
+    HTIterator_Remove(it, &kv);
+    wp = (WordPositions*) kv.value;
+    MemIndex_AddPostingList(*index, wp->word, doc_id, wp->positions);
 
     // Since we've transferred ownership of the memory associated with both
     // the "word" and "positions" field of this WordPositions structure, and
     // since we've removed it from the table, we can now free the
     // WordPositions structure!
     free(wp);
+    if (HTIterator_IsValid(it)) {
+      HTIterator_Next(it);
+    }
   }
   HTIterator_Free(it);
 
