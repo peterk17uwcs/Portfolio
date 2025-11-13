@@ -47,8 +47,13 @@ bool DocTableReader::LookupDocID(const DocID_t &doc_id,
     // STEP 1.
     // Slurp the next docid out of the element.
     DoctableElementHeader curr_header;
-
-
+    // seek to the current element position
+    Verify333(fseek(file_, curr_el_offset, SEEK_SET) == 0);
+    // then read the DoctableElementHeader
+    Verify333(fread(&curr_header, sizeof(DoctableElementHeader), 1, file_)
+        == 1);
+    // convert to host byte order
+    curr_header.ToHostFormat();
     // Is it a match?
     if (curr_header.doc_id == doc_id) {
       // Yes!  Extract the filename, using a stringstream and its "<<"
@@ -65,12 +70,11 @@ bool DocTableReader::LookupDocID(const DocID_t &doc_id,
       // Using the str() method of ss to extract a std::string object,
       // and return it through the output parameter ret_str.  Return
       // true.
-
-
+      // value of ret_str is ss.str() which converts it to a string object
+      *ret_str = ss.str();
       return true;
     }
   }
-
   // We failed to find a matching docID, so return false.
   return false;
 }

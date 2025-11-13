@@ -9,13 +9,27 @@
  * author.
  */
 
+#include <algorithm>  // for transform
 #include <cstdlib>    // for EXIT_SUCCESS, EXIT_FAILURE
 #include <iostream>   // for std::cout, std::cerr, etc.
+#include <list>       // for list of index files
+#include <sstream>    // for parsing words
+#include <string>     // for words
+#include <vector>     // for the return from processing queries
 
 #include "./QueryProcessor.h"
 
 using std::cerr;
 using std::endl;
+using std::string;
+using std::vector;
+using hw3::QueryProcessor;
+using std::cout;
+using std::cin;
+using std::list;
+using std::stringstream;
+using std::transform;
+
 
 // Error usage message for the client to see
 // Arguments:
@@ -78,16 +92,59 @@ static void Usage(char *prog_name);
 // a stringstream gets the job done too.)
 //
 // Good luck, and write beautiful code!
+
+// helper method for parsing the query into individual words
+// converting them to lower case, and then returning them
+// in a vector of strings
+// Args - query: user inputted query
+static void ParseTransform(string query, vector<string> *const query_words);
+
+// helper method for printing our results
+// Args - result: a vector of QueryResults from processing the query
+// the user put in
+static void printResult(vector<QueryProcessor::QueryResult>);
+
 int main(int argc, char **argv) {
   if (argc < 2) {
     Usage(argv[0]);
   }
-
   // STEP 1:
   // Implement filesearchshell!
   // Probably want to write some helper methods ...
-  while (1) { }
-
+  // create the list of index files from the command line
+  list<string> index_files;
+  // take the index file names and push them into the list
+  for (int i = 1; i < argc; i++) {
+    index_files.push_back(argv[i]);
+  }
+  // Create the single QueryProcessor object that will run as long
+  // as our program is running
+  QueryProcessor qp(index_files);
+  while (1) {
+    // print out the prompt for a query
+    cout << "Enter query:" << endl;
+    // create string for query
+    string line;
+    if (!getline(cin, line)) {
+      // then we break because EOF (ctrl+D) is reached
+      break;
+    }
+    // we have a string representing the query, now create a
+    // vector of strings to break our query down
+    vector<string> query_words;
+    ParseTransform(line, &query_words);
+    // skip the query if it is empty
+    if (query_words.empty()) {
+      continue;
+    }
+    // NOW create a vector of QueryResults using the ProcessQuery()
+    // method we so helpfully defined
+    vector<QueryProcessor::QueryResult> result = qp.ProcessQuery(query_words);
+    // then print the QueryResults
+    printResult(result);
+    // onto the next query!
+  }
+  // user ctrl+D'd out of the service, return EXIT_SUCCESS
   return EXIT_SUCCESS;
 }
 
@@ -95,3 +152,33 @@ static void Usage(char *prog_name) {
   cerr << "Usage: " << prog_name << " [index files+]" << endl;
   exit(EXIT_FAILURE);
 }
+
+static void ParseTransform(string query, vector<string> *const query_words) {
+  // create a string stream object to parse the query
+  stringstream ss(query);
+  string word;
+  // iterate through each word in the query
+  while (ss >> word) {
+    // converts to lower case
+    transform(word.begin(), word.end(), word.begin(), ::tolower);
+    query_words->push_back(word);
+  }
+  // all done!
+}
+
+static void printResult(vector<QueryProcessor::QueryResult> result) {
+  // if the result is empty then we print [no result]
+  // to match the transcript
+  if (result.empty()) {
+    cout << "  [no results]" << endl;
+  } else {
+    for (const auto &doc : result) {
+      // print out two spaces, the file name, (# occurences)
+      // for each doc in the vector<QueryResult>
+      cout << "  " << doc.document_name << " ("
+           << doc.rank << ")" << endl;
+    }
+    // all done!
+  }
+}
+

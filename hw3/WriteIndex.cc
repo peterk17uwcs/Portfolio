@@ -247,7 +247,7 @@ static int WriteHeader(FILE *f, int doctable_bytes, int memidx_bytes) {
   // declare an usigned char to read ASCII
   unsigned char byte;
   // use fread one byte at a time, will return a value != 1 when EOF is reached
-  while(fread(&byte, 1, 1, f) == 1) {
+  while (fread(&byte, 1, 1, f) == 1) {
     crc.FoldByteIntoCRC(byte);
   }
 
@@ -364,7 +364,7 @@ static int WriteHTBucketRecord(FILE *f,
   if (fwrite(&br, sizeof(BucketRecord), 1, f) != 1) {
     return kFailedWrite;
   }
-  
+
   // Calculate and return how many bytes we wrote.
   return sizeof(BucketRecord);
 }
@@ -408,7 +408,7 @@ static int WriteHTBucket(FILE *f, IndexFileOffset_t offset, LinkedList *li,
     if (fwrite(&element_rec, sizeof(ElementPositionRecord), 1, f) != 1) {
       return kFailedWrite;
     }
-    
+
     // STEP 8.
     // Write the element itself, using fn.
     // first get the element in the LinkedList (it will be an HTKV)
@@ -456,7 +456,7 @@ static int WriteDocidToDocnameFn(FILE *f, IndexFileOffset_t offset,
   // that deals with an extremely long file name,
   // still nice to have during debugging
   if (file_name_bytes < 0) {
-    perror("FILE NAME TOO LONG");
+    //std::cerr << "FILE NAME TOO LONG" << endl;
     return kFailedWrite;
   }
 
@@ -542,11 +542,10 @@ static int WriteDocIDToPositionListFn(FILE *f,
 
     // STEP 14.
     // Truncate to 32 bits, then convert it to network order and write it out.
-    // extract integer from payload and assign it to 
+    // extract integer from payload and assign it to
     // DocIDElementPosition.position
     position.position = static_cast<DocPositionOffset_t>(
-      reinterpret_cast<uintptr_t>(payload)
-    );
+      reinterpret_cast<uintptr_t>(payload));
     // then convert to network byte order
     position.ToDiskFormat();
 
@@ -563,7 +562,7 @@ static int WriteDocIDToPositionListFn(FILE *f,
     // to return the number of bytes written
     pos_offset += sizeof(DocIDElementPosition);
     // Advance to the next position.
-    LLIterator_Next(it); 
+    LLIterator_Next(it);
   }
   LLIterator_Free(it);
 

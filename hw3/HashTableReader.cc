@@ -32,6 +32,16 @@ HashTableReader::HashTableReader(FILE *f, IndexFileOffset_t offset)
   // STEP 1.
   // fread() the bucket list header in this hashtable from its
   // "num_buckets" field, and convert to host byte order.
+  // NOTE: The verify333 functions below should invoke the destructor
+  // which should close the file and stop memory leakage!
+  Verify333(fseek(file_, offset_, SEEK_SET) == 0);
+  // declare a BucketListHeader and then try to read into it
+  // using Verify333 so if it throws wrong value we quit
+  BucketListHeader header;
+  Verify333(fread(&header, sizeof(BucketListHeader), 1, file_) == 1);
+  // convert to host byte order and store
+  header.ToHostFormat();
+  header_ = header;
 }
 
 HashTableReader::~HashTableReader() {
@@ -53,7 +63,12 @@ HashTableReader::LookupElementPositions(HTKey_t hash_key) const {
   // Read the "chain len" and "bucket position" fields from the
   // bucket record, and convert from network to host order.
   BucketRecord bucket_rec;
-
+  // seek to bucket record, and then read, use Verify333 to quit
+  // if unexpect4ed value is thrown
+  Verify333(fseek(file_, bucket_rec_offset, SEEK_SET) == 0);
+  Verify333(fread(&bucket_rec, sizeof(BucketRecord), 1, file_) == 1);
+  // convert to host byte order
+  bucket_rec.ToHostFormat();
 
   // This will be our returned list of element positions.
   list<IndexFileOffset_t> ret_val;
@@ -62,8 +77,26 @@ HashTableReader::LookupElementPositions(HTKey_t hash_key) const {
   // Read the "element positions" fields from the "bucket" header into
   // the returned list.  Be sure to insert into the list in the
   // correct order (i.e., append to the end of the list).
-
-
+  // case where chain is empty, return empty list
+  if (bucket_rec.chain_num_elements == 0) {
+    return ret_val;
+  }
+  // now seek to the actual bucket
+  Verify333(fseek(file_, bucket_rec.position, SEEK_SET) == 0);
+  // NOW read each ElementPositionRecord object at the bucket
+  for (int i = 0; i < bucket_rec.chain_num_elements; i++) {
+    ElementPositionRecord elem_pos;
+    // read into the elem_pos, note that fread auto increments
+    // so we don't have to worry abotu fseek here
+    // verify that we read 1 element of size ElemPositionRecord
+    Verify333(fread(&elem_pos, sizeof(ElementPositionRecord), 1, file_) == 1);
+    // convert to host byte order
+    elem_pos.ToHostFormat();
+    // append the position field to the end of retval
+    // (because it is a list of IndexFileOffset_t, and not
+    // the struct itself)
+    ret_val.push_back(elem_pos.position);
+  }
   // Return the list.
   return ret_val;
 }

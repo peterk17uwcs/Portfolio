@@ -21,6 +21,8 @@ extern "C" {
   #include "libhw1/CSE333.h"
 }
 #include "./Utils.h"  // for class CRC32.
+// The above include also gives us kMagicNum
+
 
 using std::string;
 
@@ -40,15 +42,31 @@ FileIndexReader::FileIndexReader(const string &file_name,
   // "man setbuf" for more info.  Note that there may still be buffers
   // implemented by the POSIX libraries, the operating system, or even
   // in the hardware itself.
-
+  // man setbuf() states applications should use setvbuf() in order
+  // to detect errors so we use that format
+  // make sure it returns 0
+  Verify333(setvbuf(file_, NULL, _IONBF, 0) == 0);
 
   // STEP 2.
   // Read the entire file header and convert to host format.
-
+  // first declare an IndexFileHeader
+  IndexFileHeader header;
+  // would make this a Verify333 statement but we need to close
+  // the file stream if it fails so we just do Verify333(false)
+  // at the end to close
+  if (fread(&header, sizeof(IndexFileHeader), 1, file_) != 1) {
+    fclose(file_);
+    Verify333(false);
+  }
+  // convert to host format
+  header.ToHostFormat();
+  // then set header_ = header for the below Verify333's
+  // or else it will just comapre to a size of 0 or null
+  header_ = header;
 
   // STEP 3.
   // Verify that the magic number is correct.  Crash if not.
-
+  Verify333(header.magic_number == kMagicNumber);
 
   // Make sure the index file's length lines up with the header fields.
   struct stat f_stat;
@@ -71,10 +89,27 @@ FileIndexReader::FileIndexReader(const string &file_name,
       // You should only need to modify code inside the while loop for
       // this step. Remember that file_ is now unbuffered, so care needs
       // to be put into how the file is sequentially read
+      // see if we should read kBufSize bytes, or less if we are near the end
+      int bytes_to_read;
+      if (left_to_read < kBufSize) {
+        bytes_to_read = left_to_read;
+      } else {
+        bytes_to_read = kBufSize;
+      }
+      // if the fread != bytes_to_read, then close the file and crash
+      if (fread(buf, 1, bytes_to_read, file_) !=
+          static_cast<size_t>(bytes_to_read)) {
+        fclose(file_);
+        Verify333(false);
+      }
+      // now fold each byte into CRC
+      for (int i = 0; i < bytes_to_read; i++) {
+        crc_obj.FoldByteIntoCRC(buf[i]);
+      }
+      left_to_read -= bytes_to_read;
     }
     Verify333(crc_obj.GetFinalCRC() == header_.checksum);
   }
-
   // Everything looks good; we're done!
 }
 
