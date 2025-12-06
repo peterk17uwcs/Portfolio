@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <sstream>
+#include <memory>  // std::unique_ptr<>
 
 extern "C" {
   #include "libhw2/FileParser.h"
@@ -45,8 +46,27 @@ bool FileReader::ReadFile(string *const contents) {
   // HttpUtils.h above the MallocDeleter class for details.
 
   // STEP 1:
-
-
+  // create a size field for ReadFileToString()
+  int size;
+  // exists outside of parent directory
+  // I came back to add this just in case, and it seems to help
+  // protect against the directory traversal attack so I'm stoked!
+  if (IsPathSafe(basedir_, full_file) == false) {
+    return false;
+  }
+  // copy the contents of full_file to file_contents, and record the size
+  std::unique_ptr<char, MallocDeleter<char>> file_contents(
+    ReadFileToString(full_file.c_str(), &size));
+  // read failed, return false
+  if (file_contents == nullptr) {
+    return false;
+  }
+  // use the two arg constructor to omit the '\0'
+  // pass the contents back through *contents
+  // NEED to use .get() to return a raw pointer
+  *contents = string(file_contents.get(), size);
+  // unique_ptr handles memory dynamically allocated!
+  // and return true!
   return true;
 }
 

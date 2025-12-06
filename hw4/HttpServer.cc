@@ -32,6 +32,8 @@ using std::map;
 using std::string;
 using std::stringstream;
 using std::unique_ptr;
+using std::vector;
+#define STATIC 8
 
 namespace hw4 {
 ///////////////////////////////////////////////////////////////////////////////
@@ -168,15 +170,40 @@ static void HttpServer_ThrFn(ThreadPool::Task *t) {
   // this function.
 
   // STEP 1:
+  // create an HTTP connection for client so we can use WriteReponse()
+  // and GetNextRequest() for our client until they are done
+  HttpConnection conn(hst->client_fd);
   HttpRequest rq;  // you should probably initialize this somehow
+  // loop while not shutting down, or client hasn't lost connection
+  // or explicitly stated to close the connection
   while (!hst->server_->IsShuttingDown()) {
-
+    // first use the connection to pass the next request
+    // through rq
+    if (!conn.GetNextRequest(&rq)) {
+      // the connection closed somehow, break
+      break;
+    }
     // If the client requested the server to shut down, do so.
     if (StringStartsWith(rq.uri(), "/quitquitquit")) {
       hst->server_->BeginShutdown();
       break;
     }
+    // we have a valid request, ProcessRequest(), it will dispatch to the
+    // correct way to handle it, and return a valid response
+    HttpResponse res = ProcessRequest(rq, hst->base_dir, *(hst->indices));
+    // then try to write the response to the client
+    if (!conn.WriteResponse(res)) {
+      // didn't work, something wrong with the client, break
+      break;
+    }
+    // after a successful write, if the connection header == close,
+    // then break and close the connection
+    if (rq.GetHeaderValue("connection") == "close") {
+      break;
+    }
   }
+  // manually close the connection and exit the function
+  close(hst->client_fd);
 }
 
 static HttpResponse ProcessRequest(const HttpRequest &req,
@@ -218,18 +245,75 @@ static HttpResponse ProcessFileRequest(const string &uri,
   //
   // be sure to set the response code, protocol, and message
   // in the HttpResponse as well.
-  string file_name = "";
-
   // STEP 2:
-
-
-  // If you couldn't find the file, return an HTTP 404 error.
+  // can move this to the top to avoid redundant code:
   ret.set_protocol("HTTP/1.1");
-  ret.set_response_code(404);
-  ret.set_message("Not Found");
-  ret.AppendToBody("<html><body>Couldn't find file \""
-                   + EscapeHtml(file_name)
-                   + "\"</body></html>\n");
+  // create a URLParser and parse the URI
+  URLParser parser;
+  parser.Parse(uri);
+  // file_name will just be the path_
+  string file_name = parser.path();
+  // because this is a file request, we know the URI starts with
+  // /static/, so we just gotta strip the first part
+  file_name = file_name.substr(STATIC);
+  // now use a FileReader to read the file into memory, we don't have
+  // to worry about hcecking if the path is safe, because those are all
+  // handled b the ReadFile()
+  FileReader reader(base_dir, file_name);
+  // declare a string to receive contents
+  string contents;
+  // attemp to read into contents
+  if (!reader.ReadFile(&contents)) {
+    // If you couldn't find the file, return an HTTP 404 error.
+    ret.set_response_code(404);
+    ret.set_message("Not Found");
+    ret.AppendToBody("<html><body>Couldn't find file \""
+                     + EscapeHtml(file_name)
+                     + "\"</body></html>\n");
+    return ret;
+  }
+  // success! set the right codes and copy contents into ret via
+  // AppendToBody
+  ret.set_response_code(200);
+  ret.set_message("OK");
+  ret.AppendToBody(contents);
+  // now try to figure out the file type
+  string extension("");
+  // rfind returns the index of LAST occurence of a string
+  size_t ext_index = file_name.rfind(".");
+  if (ext_index != string::npos) {
+    extension = file_name.substr(ext_index);
+  }
+  // now we can set the appropriate content-type header
+  if (extension == ".html" || extension == ".htm") {
+    ret.set_content_type("text/html");
+  } else if (extension == ".jpeg" || extension == ".jpg") {
+    ret.set_content_type("image/jpeg");
+  } else if (extension == ".png") {
+    ret.set_content_type("image/png");
+  } else if (extension == ".txt") {
+    ret.set_content_type("text/plain");
+  } else if (extension == ".js") {
+    ret.set_content_type("application/javascript");
+  } else if (extension == ".css") {
+    ret.set_content_type("text/css");
+  } else if (extension == ".xml") {
+    ret.set_content_type("text/xml");
+  } else if (extension == ".gif") {
+    ret.set_content_type("image/gif");
+  // I looked up some additional common file extensions
+  // and included them
+  } else if (extension == ".json") {
+    ret.set_content_type("application/json");
+  } else if (extension == ".svg") {
+    ret.set_content_type("image/svg+xml");
+  } else if (extension == ".pdf") {
+    ret.set_content_type("application/pdf");
+  } else {
+    // default from online
+    ret.set_content_type("application/octet-stream");
+  }
+  // now all fields have been set and we can return ret
   return ret;
 }
 
@@ -260,7 +344,76 @@ static HttpResponse ProcessQueryRequest(const string &uri,
   //    tags!)
 
   // STEP 3:
-
+  // set protocol and codes
+  ret.set_protocol("HTTP/1.1");
+  ret.set_response_code(200);
+  ret.set_message("OK");
+  ret.set_content_type("text/html");
+  // start with the image and search box
+  ret.AppendToBody(kThreegleStr);
+  // parse URI to get search terms
+  URLParser parser;
+  parser.Parse(uri);
+  // get the "terms" from parser's args_ map
+  string terms(parser.args()["terms"]);
+  // if there are no search terms present then
+  // return empty page with search interface (already set in ret)
+  if (terms.empty()) {
+    ret.AppendToBody("</body></html>\n");
+    return ret;
+  }
+  // convert the terms to lowercase and split into words by " " delimiter
+  boost::to_lower(terms);
+  vector<string> query;
+  // keep token compress on in case of double space by user
+  boost::split(query, terms, boost::is_any_of(" "), boost::token_compress_on);
+  // somehow if the query is empty after all that checking, just return ret
+  if (query.empty()) {
+    ret.AppendToBody("</body></html>\n");
+    return ret;
+  }
+  // construct QueryProcessor using passed in indices
+  hw3::QueryProcessor qp(indices);
+  // create an output vector of QueryResults from ProcessQuery
+  vector<hw3::QueryProcessor::QueryResult> results = qp.ProcessQuery(query);
+  // now display the results
+  if (results.empty()) {
+    // nothing matched the query
+    ret.AppendToBody("<p><br>\n");
+    ret.AppendToBody("No results found for <b>");
+    ret.AppendToBody(EscapeHtml(terms));
+    ret.AppendToBody("</b>\n");
+    ret.AppendToBody("</p>\n");
+  } else {
+    // we have a match, time to display the results
+    ret.AppendToBody("<p><br>\n");
+    ret.AppendToBody(std::to_string(results.size()));
+    ret.AppendToBody(" results found for <b>");
+    ret.AppendToBody(EscapeHtml(terms));
+    ret.AppendToBody("</b>\n");
+    ret.AppendToBody("</p>\n");
+    // now we can display the actual results as hyperlinks in an
+    // unordered list
+    ret.AppendToBody("<ul>\n");
+    for (const auto &result : results) {
+      // make a hyper link
+      ret.AppendToBody("<li><a href=\"/static/");
+      // document name
+      ret.AppendToBody(result.document_name);
+      ret.AppendToBody("\">");
+      // display the document name
+      ret.AppendToBody(EscapeHtml(result.document_name));
+      // end link
+      ret.AppendToBody("</a> [");
+      // display rank in brackets
+      ret.AppendToBody(std::to_string(result.rank));
+      // wrap up list item
+      ret.AppendToBody("]</li>\n");
+    }
+    // finish off the unordered list
+    ret.AppendToBody("</ul>\n");
+  }
+  ret.AppendToBody("</body></html>\n");
   return ret;
 }
 

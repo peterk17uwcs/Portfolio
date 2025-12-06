@@ -16,13 +16,13 @@
 
 #include <arpa/inet.h>
 #include <errno.h>
-#include <limits.h>
+#include <limits.h>  // contains PATH_MAX
 #include <netdb.h>
 #include <boost/algorithm/string/replace.hpp>
 #include <boost/algorithm/string.hpp>
 #include <stdint.h>
 #include <stdio.h>
-#include <stdlib.h>
+#include <stdlib.h>  // contains realpath()
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/types.h>
@@ -58,9 +58,47 @@ bool IsPathSafe(const string &root_dir, const string &test_file) {
   // path of a file.)
 
   // STEP 1
-
-
-  return true;  // you may want to change this return value
+  // declare a char array for the absolute path of the file and root dir
+  // Set and initial length of ABSOLUTE PATH MAXIMUM
+  char absolute_file_path[PATH_MAX];
+  char absolute_dir_path[PATH_MAX];
+  // verify that we can get the absolute path name, use c_str()
+  // because of pesky realpath() requirements
+  if (realpath(test_file.c_str(), absolute_file_path) == NULL) {
+    std::cout << "Couldn't find FILE abs path" << endl;
+    return false;
+  }
+  if (realpath(root_dir.c_str(), absolute_dir_path) == NULL) {
+    std::cout << "Couldn't find root dir abs path" << endl;
+    return false;
+  }
+  // if the absolute path contains the root_dir, then the test_file is safe!
+  // at first I thought I could just search if absolute_file_path
+  // contained the name of the root dir, but there could be a case
+  // where it has the same name as the rot dir but its on a different path
+  // ex: ROOT DIR ABS -> /home/users/peter/work/root_dir
+  //     TEST FILE ABS -> /home/users/peter/school/root_dir/test_file
+  // this woudl not be within the root_dir, despite similar names, I doubt
+  // this would come up but it is a sanity thing
+  // First make a string of both for easier manipulation
+  string absolute_file(absolute_file_path);
+  string absolute_dir(absolute_dir_path);
+  if (absolute_file.find(absolute_dir) != 0) {
+    // the index of the root dir's abs path should be 0
+    return false;
+  }
+  // FURTHERMORE check that it's a proper subdirectory
+  // ex:  root = "/home/users/foo" and
+  //      test_file = "/home/users/foobar/test_file"
+  // should not match, the next character after root should be "/"
+  if (absolute_file.length() <= absolute_dir.length() ||
+      absolute_file[absolute_dir.length()] != '/') {
+    // so either the length of the file's absolute path was
+    // less or the next char wasn't '/' so return false
+    return false;
+  }
+  // passed all of the tests, return true!
+  return true;
 }
 
 string EscapeHtml(const string &from) {
@@ -74,8 +112,59 @@ string EscapeHtml(const string &from) {
   // looked up online.
 
   // STEP 2
-
-
+  // from my research online the 5 escape characters and their
+  // respective escapes are:
+  // Character | Escape
+  //      &    | &amp;
+  //      <    | &lt;
+  //      >    | &gt;
+  //      "    | &quot;
+  //      '    | &apos;
+  // since & is used in all of the escape characters, we have to replace
+  // all of the &'s first, then we can go in any order
+  // this is to prevent "<" -> parse "<" -> "&lt;" -> parse "&" -> "&amp;lt;"
+  // Define the following strings to avoid using magic numbers and
+  // can just call escapestr_name.length() for incrementing pos in
+  // the below loops
+  string amp = "&amp;";
+  string lt = "&lt;";
+  string gt = "&gt;";
+  string quot = "&quot;";
+  string apos = "&apos;";
+  // while we still find "&" in ret, replace() the 1 char
+  // there with "&amp;", then increment pos so when we search
+  // use ret.find() we can use pos as the starting index for
+  // the substring to search in
+  size_t pos = 0;
+  while ((pos = ret.find("&", pos)) != string::npos) {
+    ret.replace(pos, 1, amp);
+    pos += amp.length();
+  }
+  // same implementation logic as above, just for the "<" character
+  pos = 0;
+  while ((pos = ret.find("<", pos)) != string::npos) {
+    ret.replace(pos, 1, lt);
+    pos += lt.length();
+  }
+  // loop for ">" character
+  pos = 0;
+  while ((pos = ret.find(">", pos)) != string::npos) {
+    ret.replace(pos, 1, gt);
+    pos += gt.length();
+  }
+  // loop for " " " (quotation) character
+  pos = 0;
+  while ((pos = ret.find("\"", pos)) != string::npos) {
+    ret.replace(pos, 1, quot);
+    pos += quot.length();
+  }
+  // loop for "'" character
+  pos = 0;
+  while ((pos = ret.find("'", pos)) != string::npos) {
+    ret.replace(pos, 1, apos);
+    pos += apos.length();
+  }
+  // finally after all of the parsing, can return ret
   return ret;
 }
 
@@ -262,3 +351,4 @@ bool ConnectToServer(const string &host_name, uint16_t port_num,
 }
 
 }  // namespace hw4
+

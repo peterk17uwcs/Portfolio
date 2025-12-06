@@ -23,6 +23,7 @@
 using std::map;
 using std::string;
 using std::vector;
+#define BUFLEN 1024
 
 namespace hw4 {
 
@@ -47,9 +48,37 @@ bool HttpConnection::GetNextRequest(HttpRequest *const request) {
   // next time the caller invokes GetNextRequest()!
 
   // STEP 1:
-
-
-  return false;  // you may need to change this return value
+  while (1) {
+    // first check if there is a complete request already in the buffer_
+    // in case there were back-to-back requests
+    size_t pos = buffer_.find(kHeaderEnd);
+    // if the termination character isn't found it returns
+    // string::npos, so we will compare
+    if (pos != string::npos) {
+      // found it! return the substring up until pos
+      string request_string = buffer_.substr(0, pos);
+      // now move buffer_ 4 chars past pos (to go past \r\n\r\n)
+      // and leave it for the next time the caller invokes GetNextRequest
+      buffer_ = buffer_.substr(pos+kHeaderEndLen);
+      // parse via ParseRequest and save it to output parameter *request
+      *request = ParseRequest(request_string);
+      // good to return true!
+      return true;
+    }
+    // termination character wasn't found, so a complete request hasn't been
+    // formed yet, read more bytes using WrappedRead
+    unsigned char buf[BUFLEN];
+    int bytes_read = WrappedRead(fd_, buf, BUFLEN);
+    if (bytes_read <= 0) {
+      // connection must've been closed or read error
+      return false;
+    }
+    // else we append what we read to buffer_ and see if
+    // we have a complete request yet
+    buffer_ += string(reinterpret_cast<char*>(buf), bytes_read);
+  }
+  // IF we somehow get out here(it won't happen) we will return false
+  return false;
 }
 
 bool HttpConnection::WriteResponse(const HttpResponse &response) const {
@@ -86,8 +115,61 @@ HttpRequest HttpConnection::ParseRequest(const string &request) const {
   // Note: If a header is malformed, skip that line.
 
   // STEP 2:
-
-
+  vector<string> request_lines;
+  // use the very nice boost library to split into lines
+  // based off of \r\n, put the lines into request_lines
+  // from request, based on the delimiter "\r\n",
+  // we set token_compress_on so that \r\n and \r\n\r\n are
+  // treated difrernetly, this shouldn't ever occur in our
+  // code since we form the requests, but still good to have
+  boost::split(request_lines, request, boost::is_any_of("\r\n"),
+               boost::token_compress_off);
+  // make sure we have at least one request
+  if (request_lines.empty()) {
+    // if we don't just return the "/" req
+    return req;
+  }
+  // create a vector of strings to contain the
+  // different tokens for the first line of an HTTP request
+  // ex: GET /foo/bar?baz=bam HTTP/1.1\r\n
+  // Split on " " to get:
+  //   Token 1: GET
+  //   Token 2: /foo/bar?baz=bam
+  //   Token 3: HTTP/1.1
+  // (Obviously the \r\n wouldn't be in the line because of our split earlier)
+  vector<string> first_line;
+  // then split that line by " "
+  boost::split(first_line, request_lines[0], boost::is_any_of(" "),
+               boost::token_compress_off);
+  // set the URI field in req via the set_uri() method with the
+  // second token (first token will always be GET)
+  req.set_uri(first_line[1]);
+  // Parse remaining request_lines as header, vector.size()
+  // returns a long unsigned int, so have to set i as a long uint
+  for (long unsigned int i = 1; i < request_lines.size(); i++) {
+    if (request_lines[i].empty()) {
+      // an example of a weirdly malformed header, if its empty
+      // adfter my parsing just skip it
+      continue;
+    }
+    // not empty, try to parse it, find the index of
+    // ":" in the header
+    size_t colon_index = request_lines[i].find(":");
+    if (colon_index == string::npos) {
+      // malformed header, no ":", just skip it
+      continue;
+    }
+    // extract the name and field based on ":" index
+    string header_field = request_lines[i].substr(0, colon_index);
+    string header_value = request_lines[i].substr(colon_index+1);
+    // then trim the whitespace
+    boost::trim(header_field);
+    boost::trim(header_value);
+    // now we can add the header into the headers_ map in request
+    req.AddHeader(header_field, header_value);
+  }
+  // after this finally wraps up, return the req object with the uri_
+  // set and the header_ map set
   return req;
 }
 

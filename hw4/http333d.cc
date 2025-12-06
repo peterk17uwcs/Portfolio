@@ -101,5 +101,55 @@ static void GetPortAndPath(int argc,
   // - You have at least 1 index, and all indices are readable files
 
   // STEP 1:
+  // need at least 4 args, ./http333d, portnum, dir, indices
+  if (argc < 4) {
+    // obviously if this file is called argv[0] will be the prog name
+    Usage(argv[0]);
+  }
+  // grab port num
+  int port_num = atoi(argv[1]);
+  // if less than 1 or greater than 65535, obviously bad port num
+  // give the user usage
+  if (port_num < 1 || port_num > 65535) {
+    cerr << "Invalid port number: " << argv[1] << endl;
+    Usage(argv[0]);
+  }
+  // pass it back through port param
+  // we obviously know that it was a valid int as it got past the above
+  // check so we can static_cast it
+  *port = static_cast<uint16_t>(port_num);
+  // check that the path is directory we can reach and read
+  struct stat dir_stat;
+  // if stat doesn't return 0 we can't find it, print out error message
+  // and print usage
+  if (stat(argv[2], &dir_stat) != 0) {
+    cerr << "Could not find directory: " << argv[2] << endl;
+    Usage(argv[0]);
+  }
+  // check if it really is a directory
+  if (!S_ISDIR(dir_stat.st_mode)) {
+    cerr << "Not a directory: " << argv[2] << endl;
+    Usage(argv[0]);
+  }
+  // okay it is valid, create a string for the dir path
+  // and pass it through path
+  *path = string(argv[2]);
+  // check that all indices are valid
+  for (int i = 3; i < argc; i++) {
+    // create a file stat
+    struct stat file_stat;
+    // if stat() returns non 0, can't find it, print error message and usage
+    if (stat(argv[i], &file_stat) != 0) {
+      cerr << "Could not find index file: " << argv[i] << endl;
+      Usage(argv[0]);
+    }
+    // if it isn't a regular (expected file) print error and usage
+    if (!S_ISREG(file_stat.st_mode)) {
+      cerr << "Not a regular file: " << argv[i] << endl;
+      Usage(argv[0]);
+    }
+    // valid, push the file into indices
+    indices->push_back(string(argv[i]));
+  }
 }
 
